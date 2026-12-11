@@ -54,6 +54,32 @@
   .axis { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
   .axis label { font-size:12px; color:#6b5842; }
   canvas { width:100%; height:180px; }
+  .sect { margin-top:26px; }
+  .sect > h2.big { font-size:16px; color:#3b2a1a; margin:0 0 12px;
+                   padding-bottom:6px; border-bottom:2px solid var(--line); }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  @media (max-width:980px){ .cols{grid-template-columns:1fr;} }
+  .judge-chip { display:inline-flex; flex-direction:column; align-items:flex-start;
+                gap:2px; padding:5px 10px; border-radius:10px; background:#fbf6ee;
+                font-size:12px; border:1px solid #e6c69a; margin:2px 4px 2px 0; }
+  .judge-chip.hot { background:#fbeee0; border-color:#d08a2a; }
+  .judge-chip b { color:#8a4a00; }
+  .mathline { font-variant-numeric:tabular-nums; }
+  .big-num { font-size:26px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .flow { display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:12px;
+          color:#6b5842; margin-bottom:10px; }
+  .flow .step { padding:3px 9px; border-radius:12px; background:#efe6d8; }
+  .flow .step.active { background:var(--accent); color:#fff; }
+  .flow .arrow { color:#b0a08c; }
+  td input { width:104px; padding:3px 6px; font-size:12px; }
+  td input.qty { width:64px; }
+  button.mini { font:inherit; padding:3px 9px; border-radius:7px; cursor:pointer;
+                border:1px solid var(--line); background:#fbf6ee; }
+  button.mini:hover { background:#f0e4d0; }
+  button.mini:disabled { opacity:.4; cursor:not-allowed; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; }
+  .dot.pending { background:#c9a227; } .dot.passed { background:var(--ok); }
+  .dot.failed { background:var(--bad); } .dot.unassigned { background:#b0a08c; }
 </style>
 </head>
 <body>
@@ -131,6 +157,73 @@
       </div>
     </div>
   </div>
+
+  <!-- ================= 采购留样 ================= -->
+  <div class="sect">
+    <h2 class="big">采购留样流程</h2>
+    <div class="cols">
+      <div>
+        <div class="card">
+          <h2>入围批次 → 烘焙日期 + 封样罐 → 复杯 → 签采购量</h2>
+          <div class="flow" id="procFlow">
+            <span class="step" data-st="1">① 买手选定入围</span><span class="arrow">→</span>
+            <span class="step" data-st="2">② 定烘焙日期 + 封罐</span><span class="arrow">→</span>
+            <span class="step" data-st="3">③ 复杯确认</span><span class="arrow">→</span>
+            <span class="step" data-st="4">④ 签采购量</span>
+          </div>
+          <div class="muted small" style="margin-bottom:8px">
+            签约线 = 风味估值 <b id="signQ"></b>（五分制）。复杯未确认、开罐与封样罐号不符、
+            或估值在签约线以下的批次，签采购量会被拒绝。
+          </div>
+          <div class="scroll" style="max-height:360px">
+            <table id="procTable">
+              <thead><tr><th>批次</th><th>风味估值</th><th>烘焙日期</th>
+              <th>封样罐</th><th>复杯</th><th>采购量 kg</th><th>操作</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div id="procMsg" class="small" style="margin-top:8px"></div>
+        </div>
+
+        <div class="card">
+          <h2>候选批次（估值 ≥ 签约线方可入围）</h2>
+          <div class="muted small" id="candNote" style="margin-bottom:6px"></div>
+          <div class="scroll" style="max-height:260px">
+            <table id="candTable">
+              <thead><tr><th>批次</th><th>风味估值</th><th>真值</th><th>入选</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <h2>换尺抗干扰严测（同一组盲样 · 换尺重算采购名单）</h2>
+          <div class="muted small" style="margin-bottom:8px">
+            咖啡不动，仅把一半主评委换到另一把等价刻度，用同一盲样组重算采购名单。
+          </div>
+          <div id="rulerAudit" class="small muted">检测中…</div>
+        </div>
+
+        <div class="card">
+          <h2>并发吞吐与库存刷新</h2>
+          <div class="axis">
+            <label>目标 RPS <input id="benchRate" type="number" value="40" min="1" style="width:70px"></label>
+            <label>线程 <input id="benchWorkers" type="number" value="4" min="1" style="width:56px"></label>
+            <label>时长 s <input id="benchDur" type="number" value="3" min="1" style="width:56px"></label>
+            <button class="mini" id="benchBtn">开始压测</button>
+          </div>
+          <div id="benchBox" class="small muted">空闲。四核每秒 40 次改签，库存刷新 P95 需 &lt; 110ms。</div>
+        </div>
+
+        <div class="card">
+          <h2>50 单实务核对（同名产区 · 双批次）</h2>
+          <div id="orderAudit" class="small muted">核对中…</div>
+        </div>
+      </div>
+    </div>
+  </div>
 </main>
 
 <script>
@@ -141,6 +234,13 @@ async function getJSON(url){
   const r = await fetch(url);
   if(!r.ok) throw new Error(url+" -> "+r.status);
   return r.json();
+}
+async function postJSON(url, body){
+  const r = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"},
+                              body:JSON.stringify(body||{})});
+  const data = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(data.error || (url+" -> "+r.status));
+  return data;
 }
 function toRuler(x5){
   if(x5 === null || x5 === undefined) return null;
@@ -167,6 +267,9 @@ async function loadAll(){
   renderBallots();
   renderBitter();
   loadReplay();
+  loadProcurement();
+  loadRulerAudit();
+  loadOrderAudit();
 }
 async function reloadFit(){
   state.fit = await getJSON("/api/fit?stage="+state.stage);
@@ -341,6 +444,192 @@ async function loadReplay(){
     document.getElementById("replayBox").textContent = "压测失败："+e.message;
   }
 }
+
+/* ============================ 采购留样 ============================ */
+let procState = null;
+
+async function loadProcurement(){
+  procState = await getJSON("/api/procurement");
+  renderProcurement();
+  renderCandidates();
+}
+
+function recupDot(recup){
+  return `<span class="dot ${recup}"></span> ${
+    recup==="passed"?"已确认":recup==="failed"?"未通过":
+    recup==="pending"?"待复杯":"未封样"}`;
+}
+
+function renderProcurement(){
+  const s = procState;
+  document.getElementById("signQ").textContent = s.sign_q.toFixed(2);
+  // flow progress
+  const st = s.shortlist.length ? (s.shortlist.every(r=>r.signed_kg>0) ? 4
+            : s.shortlist.some(r=>r.recup==="passed") ? 3
+            : s.shortlist.some(r=>r.jar_id) ? 2 : 1) : 0;
+  document.querySelectorAll("#procFlow .step").forEach(el=>
+    el.classList.toggle("active", Number(el.dataset.st)<=st));
+
+  const tb = document.querySelector("#procTable tbody");
+  tb.innerHTML = s.shortlist.map(r => {
+    const canRecup = r.recup === "pending";
+    return `<tr data-cup="${r.cup}">
+      <td class="num"><b>${r.cup}</b></td>
+      <td class="num">${r.q.toFixed(3)}</td>
+      <td class="num">${r.roast_date || "—"}</td>
+      <td class="num">${r.jar_id || "—"}</td>
+      <td>${recupDot(r.recup)}</td>
+      <td class="num">${r.signed_kg || 0}</td>
+      <td>
+        ${canRecup ? `<button class="mini" data-act="pass">复杯通过</button>
+                      <button class="mini" data-act="fail">复杯不过</button>` : ""}
+        ${r.recup==="passed" && !r.signed_kg
+          ? `<input class="qty" type="number" min="1" value="180" data-role="qty">
+             <button class="mini" data-act="sign">签量</button>` : ""}
+      </td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="muted">尚未选定入围批次</td></tr>`;
+
+  const total = s.signed_total_kg || 0;
+  document.getElementById("procMsg").innerHTML =
+    `已签采购量合计 <b class="num">${total}</b> kg · 库存版本 v${s.inventory.version} · 改签 ${s.inventory.amendments} 次`;
+}
+
+function renderCandidates(){
+  const s = procState;
+  const tb = document.querySelector("#candTable tbody");
+  const chosen = new Set(s.shortlist.map(r=>r.cup));
+  document.getElementById("candNote").textContent =
+    `共 ${s.candidates.length} 个候选，${s.candidates.filter(c=>c.eligible).length} 个估值达到签约线；` +
+    `灰显的掺样估值偏低，不能入围。`;
+  tb.innerHTML = s.candidates
+    .slice().sort((a,b)=>(b.q??-9)-(a.q??-9))
+    .map(c => `<tr>
+      <td class="num">${c.cup}${c.control?' <span class="tag control">对照</span>':''}</td>
+      <td class="num" style="color:${c.eligible?'var(--ok)':'var(--bad)'}">
+        ${c.q===null?"未定":c.q.toFixed(3)}</td>
+      <td class="num muted">${c.truth_q.toFixed(3)}</td>
+      <td>${chosen.has(c.cup)?'<span class="tag anchor">已入围</span>':
+        c.eligible?'<button class="mini" data-add="'+c.cup+'">入围</button>':
+        '<span class="tag und">未达线</span>'}</td></tr>`).join("");
+  tb.querySelectorAll("button[data-add]").forEach(b => b.onclick = async () => {
+    const cups = procState.shortlist.map(r=>r.cup);
+    try{
+      await postJSON("/api/procurement/select", {cups: cups.concat(b.dataset.add)});
+      await loadProcurement();
+    }catch(e){ flashProc(e.message, true); }
+  });
+}
+
+function flashProc(msg, bad){
+  const el = document.getElementById("procMsg");
+  el.innerHTML = `<span style="color:${bad?'var(--bad)':'var(--ok)'}">${msg}</span>`;
+}
+
+document.querySelector("#procTable tbody").onclick = async e => {
+  const btn = e.target.closest("button[data-act]");
+  if(!btn) return;
+  const tr = btn.closest("tr");
+  const cup = tr.dataset.cup;
+  const row = procState.shortlist.find(r=>r.cup===cup);
+  try{
+    if(btn.dataset.act === "pass" || btn.dataset.act === "fail"){
+      await postJSON("/api/procurement/recup",
+        {cup, jar_id: row.jar_id, passed: btn.dataset.act === "pass"});
+    } else if(btn.dataset.act === "sign"){
+      const qty = tr.querySelector("input.qty").value;
+      await postJSON("/api/procurement/sign",
+        {cup, quantity_kg: Number(qty), order_id: "UI-"+cup});
+    }
+    await loadProcurement();
+    flashProc(`${cup} 操作成功`, false);
+  }catch(err){ flashProc(err.message, true); }
+};
+
+/* ---------------------------- 换尺严测 ---------------------------- */
+async function loadRulerAudit(){
+  const el = document.getElementById("rulerAudit");
+  try{
+    const a = await getJSON("/api/procurement/audit/ruler");
+    const dlt = a.delta_pp;
+    const okDelta = dlt <= 1.0;
+    const chips = a.affected_judges.map(j =>
+      `<span class="judge-chip hot"><b>${j.judge}</b> ${j.name}
+        ${j.generous?'· 爱给高分':''}<br>
+        <span class="muted">${j.baseline_scales.map(s=>s==="s5"?"五":"百").join("")}
+        → ${j.swapped_scales.map(s=>s==="s5"?"五":"百").join("")}</span></span>`).join("");
+    const ad = Object.entries(a.adulterants).map(([c,v]) => `
+      <tr><td class="num">${c}</td>
+      <td class="num">${v.truth_q.toFixed(3)}</td>
+      <td class="num">基线 ${v.baseline_q.toFixed(3)}</td>
+      <td class="num">换尺 ${v.swapped_q.toFixed(3)}</td>
+      <td>${v.on_baseline_list||v.on_swapped_list
+        ? '<span class="tag und">误入围</span>':'<span class="tag anchor">卡在线外</span>'}</td></tr>`).join("");
+    el.innerHTML = `
+      <div class="${a.passes?'okbox':'warnbox'}" style="margin-bottom:10px">
+        受影响的评委席位 <b>${a.n_affected_judges}</b> 个${a.n_affected_judges?"：":""}
+        <div style="margin-top:6px">${chips}</div>
+      </div>
+      <div class="kv mathline">
+        <b>盲样候选</b><span>${a.n_candidates} 个批次（咖啡不动）</span>
+        <b>基线入围率</b><span>${(a.baseline_rate*100).toFixed(2)}%（${a.baseline_list.length} 个）</span>
+        <b>换尺入围率</b><span>${(a.swapped_rate*100).toFixed(2)}%（${a.swapped_list.length} 个）</span>
+        <b>前后相差</b><span style="color:${okDelta?'var(--ok)':'var(--bad)'};font-weight:700">
+          ${dlt.toFixed(3)} 个百分点（阈值 ≤ 1.00）</span>
+        <b>名单变动</b><span>${a.membership_changed.length? a.membership_changed.join("，"):"无（逐杯一致）"}</span>
+        <b>先后次序</b><span>${a.order_preserved?"完全一致":"有串位"}</span>
+      </div>
+      <table style="margin-top:10px">
+        <thead><tr><th>低分掺样</th><th>真值</th><th>基线估值</th><th>换尺估值</th><th>签约线外</th></tr></thead>
+        <tbody>${ad}</tbody></table>
+      <div class="small" style="margin-top:8px;color:${a.passes?'var(--ok)':'var(--bad)'}">
+        ${a.passes?"✔ 换尺抗干扰：入围率差 ≤ 1pp，低分掺样全部卡在签约线外。":
+                   "✘ 换尺抗干扰未通过，请检查。"}
+      </div>`;
+  }catch(e){ el.textContent = "换尺严测失败："+e.message; }
+}
+
+/* ---------------------------- 50 单核对 ---------------------------- */
+async function loadOrderAudit(){
+  const el = document.getElementById("orderAudit");
+  try{
+    const a = await getJSON("/api/procurement/audit/orders");
+    const pairRows = a.pair_checks.map(p => `
+      <tr><td>${p.origin}</td><td class="num">${p.batches.join(" / ")}</td>
+      <td>${p.distinct?'<span class="tag anchor">实物批号互异</span>':'<span class="tag und">撞批</span>'}</td></tr>`).join("");
+    el.innerHTML = `
+      <div class="${a.passed?'okbox':'warnbox'}">
+        ${a.n_orders} 单 · ${a.n_lines} 行 · 实物核对错配 <b class="num">${a.n_mismatches}</b> 笔
+        ${a.passed?"（逐笔对上领样签）":"（存在错配）"}
+      </div>
+      <div class="kv small" style="margin:8px 0">
+        <b>同名产区双批次</b><span>${a.same_origin_lines} 行涉及 · ${a.pair_checks.length} 组产区</span>
+        <b>只看产区会错</b><span style="color:var(--bad)">若按产区名蒙批，将错配
+          <b class="num">${a.naive_origin_match.wrong_lines}</b> / ${a.naive_origin_match.n_lines} 行</span>
+      </div>
+      <table><thead><tr><th>同名产区</th><th>批次</th><th>实物批号</th></tr></thead>
+      <tbody>${pairRows}</tbody></table>`;
+  }catch(e){ el.textContent = "50 单核对失败："+e.message; }
+}
+
+/* ---------------------------- 并发压测 ---------------------------- */
+document.getElementById("benchBtn").onclick = async () => {
+  const box = document.getElementById("benchBox");
+  box.innerHTML = "压测进行中…";
+  try{
+    const r = await postJSON("/api/procurement/bench", {
+      rate: Number(document.getElementById("benchRate").value)||40,
+      workers: Number(document.getElementById("benchWorkers").value)||4,
+      duration: Number(document.getElementById("benchDur").value)||3,
+    });
+    const ok = r.passes;
+    box.innerHTML = `<div class="${ok?'okbox':'warnbox'}">
+      目标 <b class="num">${r.requested_rps}</b> 次/秒 · 实测 <b class="num">${r.achieved_rps.toFixed(1)}</b> 次/秒
+      （${r.workers} 线程，${r.amendments} 次改签，失败 ${r.errors}）<br>
+      库存刷新 P95 <b class="num">${r.p95_refresh_ms.toFixed(2)} ms</b>
+      （P50 ${r.p50_refresh_ms.toFixed(2)} ms，样本 ${r.refresh_samples}，阈值 &lt; 110 ms）
+      ${ok?"✔ 达标":"✘ 未达标"}</div>`;
+  }catch(e){ box.innerHTML = `<span style="color:var(--bad)">压测失败：${e.message}</span>`; }
+};
 
 document.getElementById("rulerSeg").onclick = e => {
   if(e.target.dataset.ruler){

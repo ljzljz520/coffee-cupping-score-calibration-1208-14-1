@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>咖啡杯测打分台</title>
+<style>
+  :root { --bg:#f6f2ea; --ink:#2b2118; --line:#d8cdbd; --accent:#8a5a2b;
+          --ok:#2e7d32; --warn:#b26a00; --bad:#b3261e; --card:#fffdf8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+         background:var(--bg); color:var(--ink); }
+  header { padding:16px 24px; background:#3b2a1a; color:#f3e9d8;
+           display:flex; align-items:center; gap:20px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; font-weight:600; }
+  .seg { display:inline-flex; border:1px solid #8a6f52; border-radius:8px; overflow:hidden; }
+  .seg button { border:0; background:transparent; color:#e8dcc8; padding:6px 14px;
+                cursor:pointer; font-size:13px; }
+  .seg button.on { background:var(--accent); color:#fff; }
+  main { padding:20px 24px; max-width:1280px; margin:0 auto; }
+  .grid { display:grid; grid-template-columns:1.15fr .85fr; gap:18px; }
+  @media (max-width:980px){ .grid{grid-template-columns:1fr;} }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px;
+          padding:16px 18px; margin-bottom:18px; }
+  .card h2 { font-size:15px; margin:0 0 12px; color:var(--accent); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th,td { padding:7px 8px; text-align:left; border-bottom:1px solid var(--line); }
+  th { color:#6b5842; font-weight:600; cursor:default; }
+  tr.cuprow { cursor:pointer; }
+  tr.cuprow:hover { background:#f4ece0; }
+  tr.cuprow.on { background:#efe2cf; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:10px; font-size:11px; }
+  .tag.anchor { background:#e3eddf; color:var(--ok); }
+  .tag.control { background:#f6e0c8; color:var(--warn); }
+  .tag.island { background:#e7e0f2; color:#5b3a8c; }
+  .tag.und { background:#f8d7d4; color:var(--bad); }
+  .muted { color:#8a7a66; font-size:12px; }
+  .undetermined { color:var(--bad); font-weight:600; }
+  select,input { font:inherit; padding:5px 8px; border:1px solid var(--line);
+                 border-radius:8px; background:#fff; }
+  .bar { height:8px; border-radius:4px; background:#e7ddce; position:relative; }
+  .bar i { position:absolute; top:0; bottom:0; left:0; border-radius:4px;
+           background:var(--accent); }
+  .pill { font-size:11px; padding:2px 8px; border-radius:10px; background:#efe6d8; }
+  .kv { display:grid; grid-template-columns:120px 1fr; gap:4px 10px; font-size:13px; }
+  .kv b { color:#6b5842; font-weight:600; }
+  .num { font-variant-numeric:tabular-nums; }
+  .warnbox { background:#fbeee0; border:1px solid #e6c69a; color:#7a4a12;
+             padding:10px 12px; border-radius:10px; font-size:13px; margin-bottom:14px; }
+  .okbox { background:#edf5ea; border:1px solid #bcd8b4; color:#2e6b2e;
+           padding:10px 12px; border-radius:10px; font-size:13px; margin-bottom:14px; }
+  .small { font-size:12px; }
+  .scroll { max-height:420px; overflow:auto; }
+  .axis { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+  .axis label { font-size:12px; color:#6b5842; }
+  canvas { width:100%; height:180px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>咖啡杯测打分台</h1>
+  <div class="seg" id="rulerSeg" title="显示刻度（底层估值统一折五分制）">
+    <button data-ruler="s5" class="on">五分制</button>
+    <button data-ruler="s100">百分制</button>
+  </div>
+  <div class="seg" id="stageSeg" title="桥接补测前 / 后">
+    <button data-stage="pre" class="on">桥接前（证据不连通）</button>
+    <button data-stage="post">桥接补测后</button>
+  </div>
+  <span class="pill" id="rulerNote"></span>
+</header>
+
+<main>
+  <div id="stageBanner"></div>
+  <div class="grid">
+    <div>
+      <div class="card">
+        <h2>晋级表（批次风味估值，统一折五分制标定）</h2>
+        <div class="muted small" style="margin-bottom:8px">
+          点任意一行查看该杯的差异来源；证据不连通的对比显式标记为“未定”，不做整列线性映射。
+        </div>
+        <div class="scroll">
+          <table id="rankTable">
+            <thead><tr>
+              <th>名次</th><th>杯号</th><th>类型</th><th>风味估值</th>
+              <th>盲杯标定值</th><th>误差</th><th>状态</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>苦味变化（逐轮，折五分制）</h2>
+        <div class="axis">
+          <label>选择杯号
+            <select id="bitterCup"></select>
+          </label>
+          <span class="pill" id="bitterKind"></span>
+        </div>
+        <canvas id="bitterChart" width="900" height="220"></canvas>
+        <div id="bitterSlopes" class="small" style="margin-top:8px"></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>评委原始选票回查</h2>
+        <div class="axis">
+          <label>评委 <select id="judgeSel"></select></label>
+          <label>轮次 <select id="roundSel"></select></label>
+        </div>
+        <div class="muted small" id="judgeMeta"></div>
+        <div class="scroll" style="max-height:300px">
+          <table id="ballotTable">
+            <thead><tr><th>轮次</th><th>上场序</th><th>杯号</th><th>尺</th>
+            <th>风味原始分</th><th>苦味原始分</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>杯详情与差异来源</h2>
+        <div id="cupDetail" class="kv"><span class="muted">点击左侧表格选择杯号</span></div>
+      </div>
+
+      <div class="card">
+        <h2>双核重放压测（180 万张票）</h2>
+        <div id="replayBox" class="small muted">加载中…</div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const state = { ruler:"s5", stage:"pre", meta:null, fit:null, cup:"C01",
+                judge:"J1", round:"all" };
+
+async function getJSON(url){
+  const r = await fetch(url);
+  if(!r.ok) throw new Error(url+" -> "+r.status);
+  return r.json();
+}
+function toRuler(x5){
+  if(x5 === null || x5 === undefined) return null;
+  return state.ruler === "s5" ? x5 : 25*(x5-1);
+}
+function fmt(x, digits=3){
+  if(x === null || x === undefined) return "—";
+  return Number(toRuler(x)).toFixed(digits);
+}
+function fmtRaw(x){ return x === null || x === undefined ? "—" : Number(x).toFixed(2); }
+function cupTag(cup, meta){
+  if(meta.anchor_ids.includes(cup.cup)) return '<span class="tag anchor">盲杯锚定</span>';
+  if(meta.control_ids.includes(cup.cup)) return '<span class="tag control">苦味对照</span>';
+  if(meta.island_pairs.flat().includes(cup.cup)) return '<span class="tag island">孤岛杯</span>';
+  return '<span class="pill">等味样</span>';
+}
+
+async function loadAll(){
+  state.meta = await getJSON("/api/meta");
+  await reloadFit();
+  fillSelectors();
+  renderRanking();
+  renderCupDetail();
+  renderBallots();
+  renderBitter();
+  loadReplay();
+}
+async function reloadFit(){
+  state.fit = await getJSON("/api/fit?stage="+state.stage);
+}
+function fillSelectors(){
+  const js = document.getElementById("judgeSel");
+  js.innerHTML = state.meta.judges.map(j =>
+    `<option value="${j.id}">${j.name}（${j.id}${j.generous?" · 爱给高分":""}）</option>`).join("");
+  js.value = state.judge;
+  const rs = document.getElementById("roundSel");
+  rs.innerHTML = '<option value="all">全部轮次</option>' +
+    Array.from({length: state.meta.rounds}, (_,i)=>`<option value="${i}">第 ${i+1} 轮</option>`).join("");
+  const bc = document.getElementById("bitterCup");
+  bc.innerHTML = state.meta.cups.map(c =>
+    `<option value="${c.cup}">${c.cup}${state.meta.control_ids.includes(c.cup)?"（变苦对照）":""}</option>`).join("");
+  bc.value = state.meta.control_ids[0];
+}
+
+function renderBanner(){
+  const el = document.getElementById("stageBanner");
+  if(state.stage === "pre"){
+    const n = state.fit.undetermined.length;
+    el.innerHTML = `<div class="warnbox">桥接补测前：检测到 ${n} 对证据不连通的跨尺对比，名次保持<b>未定</b>，
+      不使用整列线性映射编造置信区间。切换到“桥接补测后”可查看补测桥接杯后的完整晋级表。</div>`;
+  } else {
+    el.innerHTML = `<div class="okbox">桥接补测后：孤岛评委在两把尺上重测锚杯，所有杯进入同一连通分量，
+      跨尺排序与封存等味样、真实苦味改变复验一致。</div>`;
+  }
+  document.getElementById("rulerNote").textContent =
+    state.ruler === "s5" ? "当前显示：五分制" : "当前显示：百分制（估值由五分制物理换算 25×(x−1)）";
+}
+
+function renderRanking(){
+  renderBanner();
+  const tb = document.querySelector("#rankTable tbody");
+  const rows = state.fit.ranking;
+  let html = "";
+  for(const r of rows){
+    if(r.status !== "determined"){
+      html += `<tr class="cuprow" data-cup="${r.cups[0]}">
+        <td class="undetermined">未定</td>
+        <td>${r.cups.join(" / ")}</td>
+        <td>${r.cups.map(c=>cupTag({cup:c}, state.meta)).join(" ")}</td>
+        <td class="undetermined" colspan="3">证据不连通，拒绝给出点估计/区间</td>
+        <td><span class="tag und">${r.status}</span></td></tr>`;
+      continue;
+    }
+    const cup = state.fit.cups[r.cup];
+    const err = cup.q === null ? null : Math.abs(cup.q - cup.truth_q);
+    html += `<tr class="cuprow ${state.cup===r.cup?"on":""}" data-cup="${r.cup}">
+      <td class="num">${r.rank}</td>
+      <td class="num">${r.cup}</td>
+      <td>${cupTag(cup, state.meta)}</td>
+      <td class="num">${fmt(cup.q)}</td>
+      <td class="num muted">${fmt(cup.truth_q)}</td>
+      <td class="num">${err===null?"—":Number(toRuler(err)).toFixed(3)}</td>
+      <td>${cup.anchored?'<span class="tag anchor">可识别</span>':'<span class="tag und">未定</span>'}</td>
+    </tr>`;
+  }
+  tb.innerHTML = html;
+  tb.querySelectorAll("tr.cuprow").forEach(tr => tr.onclick = () => {
+    state.cup = tr.dataset.cup;
+    document.getElementById("bitterCup").value = state.cup;
+    renderRanking(); renderCupDetail(); renderBitter();
+  });
+}
+
+async function renderCupDetail(){
+  const cup = state.fit.cups[state.cup];
+  const meta = state.meta.cups.find(c => c.cup === state.cup);
+  const comp = state.fit.components.includes(cup.component);
+  const anchored = state.fit.anchored_components.includes(cup.component);
+  const bit = await getJSON(`/api/bitterness?cup=${state.cup}&stage=${state.stage}`);
+  const sources = [];
+  sources.push(["杯号 / 类型", `${cup.cup} · ${cup.kind==="control"?"真变苦对照杯":"等味样"}`]);
+  sources.push(["所属证据分量", anchored ? "锚定主分量（可识别）" : "无锚孤岛分量（跨尺对比未定）"]);
+  sources.push(["五分制估值", cup.q===null ? "未定" : cup.q.toFixed(4)]);
+  sources.push(["百分制换算", cup.q===null ? "未定" : (25*(cup.q-1)).toFixed(2)]);
+  sources.push(["盲杯标定真值", cup.truth_q.toFixed(4)]);
+  sources.push(["标准误(五分制)", cup.se===null ? "未定" : cup.se.toFixed(4)]);
+  sources.push(["苦味真实漂移/轮", bit.drift_truth.toFixed(3)]);
+  sources.push(["苦味合并斜率", bit.pooled_slope===null ? "—" : bit.pooled_slope.toFixed(4)]);
+  const jsl = Object.entries(bit.judge_slopes)
+    .map(([j,v]) => `${j}:${v.toFixed(3)}`).join("，") || "—";
+  sources.push(["各评委苦味斜率", jsl]);
+  document.getElementById("cupDetail").innerHTML = sources.map(([k,v]) =>
+    `<b>${k}</b><span class="num">${v}</span>`).join("");
+}
+
+async function renderBallots(){
+  const j = state.judge;
+  const rq = state.round === "all" ? "" : `&round=${state.round}`;
+  const data = await getJSON(`/api/ballots?judge=${j}&stage=${state.stage}${rq}&limit=200`);
+  const meta = state.meta.judges.find(x => x.id === j);
+  const sched = state.meta.scale_schedule[j]
+    || Object.entries(state.meta.island_schedule[j] || {}).map(([c,s])=>`${c}:${s==="s5"?"5":"100"}`);
+  document.getElementById("judgeMeta").innerHTML =
+    `共 <b class="num">${data.total}</b> 张原始选票（下表展示前 ${data.ballots.length} 张）<br>` +
+    `风味偏置 ${meta.flavor_bias} · 苦味偏置 ${meta.bitter_bias}` +
+    (Array.isArray(sched) ? `<br>孤岛尺安排：${sched.join("，")}`
+      : `<br>各轮用尺：${sched.map(s=>s==="s5"?"五分":"百分").join(" → ")}`);
+  document.querySelector("#ballotTable tbody").innerHTML = data.ballots.map(b => `
+    <tr><td class="num">${b.round+1}</td>
+        <td class="num">${b.position===null?"—":b.position+1}</td>
+        <td class="num">${b.cup}</td>
+        <td>${b.scale==="s5"?"五分":"百分"}</td>
+        <td class="num">${fmtRaw(b.flavor_display)}</td>
+        <td class="num">${fmtRaw(b.bitter_display)}</td></tr>`).join("");
+}
+
+async function renderBitter(){
+  const cup = document.getElementById("bitterCup").value || state.meta.control_ids[0];
+  state.cup = cup;
+  const d = await getJSON(`/api/bitterness?cup=${cup}&stage=${state.stage}`);
+  document.getElementById("bitterKind").textContent =
+    d.kind === "control" ? `真实漂移 +${d.drift_truth.toFixed(2)}/轮（方向必须保住）` : "等味样（漂移应≈0）";
+  const slopes = Object.entries(d.judge_slopes);
+  document.getElementById("bitterSlopes").innerHTML =
+    "每位评委苦味斜率：" + (slopes.length
+      ? slopes.map(([j,v]) => `${j} <b class="num" style="color:${v>0?"var(--ok)":"var(--bad)"}">${v.toFixed(3)}</b>`).join("　")
+      : "（孤岛杯桥接前仅单尺可判方向）");
+  drawChart(d);
+}
+
+function drawChart(d){
+  const cv = document.getElementById("bitterChart");
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height, pad = 38;
+  ctx.clearRect(0,0,W,H);
+  const xs = d.truth_rounds.map((_,i)=>i);
+  const allY = d.truth_rounds.concat(xs.map(i=>d.round_means[i]).filter(v=>v!==null&&v!==undefined));
+  const lo = Math.min(...allY)-0.1, hi = Math.max(...allY)+0.1;
+  const X = i => pad + i*(W-2*pad)/(d.truth_rounds.length-1);
+  const Y = v => H-pad - (v-lo)*(H-2*pad)/(hi-lo);
+  ctx.strokeStyle="#c9bca8"; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(pad,pad); ctx.lineTo(pad,H-pad); ctx.lineTo(W-pad,H-pad); ctx.stroke();
+  ctx.fillStyle="#6b5842"; ctx.font="12px sans-serif";
+  xs.forEach(i=>{ ctx.fillText("第"+(i+1)+"轮", X(i)-14, H-pad+16); });
+  // truth line
+  ctx.strokeStyle="#b26a00"; ctx.setLineDash([6,4]); ctx.beginPath();
+  d.truth_rounds.forEach((v,i)=> i?ctx.lineTo(X(i),Y(v)):ctx.moveTo(X(i),Y(v)));
+  ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle="#b26a00"; ctx.fillText("真实苦味（封存）", W-pad-130, pad+4);
+  // estimated means
+  ctx.strokeStyle="#8a5a2b"; ctx.lineWidth=2; ctx.beginPath();
+  let started=false;
+  xs.forEach(i=>{ const v=d.round_means[i];
+    if(v===null||v===undefined) return;
+    started ? ctx.lineTo(X(i),Y(v)) : ctx.moveTo(X(i),Y(v)); started=true; });
+  ctx.stroke();
+  ctx.fillStyle="#8a5a2b";
+  xs.forEach(i=>{ const v=d.round_means[i];
+    if(v===null||v===undefined) return;
+    ctx.beginPath(); ctx.arc(X(i),Y(v),4,0,Math.PI*2); ctx.fill(); });
+  ctx.fillStyle="#6b5842"; ctx.fillText("纵轴：五分制 canonical 单位", pad, pad-14);
+}
+
+async function loadReplay(){
+  try{
+    const r = await getJSON("/api/replay");
+    const ok = r.wall_seconds < 2.0;
+    document.getElementById("replayBox").innerHTML = `
+      <div class="${ok?"okbox":"warnbox"}">
+        票数 <b class="num">${r.ballots.toLocaleString()}</b> ·
+        总耗时 <b class="num">${r.wall_seconds.toFixed(3)} 秒</b>
+        （生成 ${r.gen_seconds.toFixed(3)}s / 合并 ${r.merge_seconds.toFixed(3)}s / 拟合 ${r.fit_seconds.toFixed(3)}s）·
+        ${r.workers} 核<br>
+        主分量最大估值误差 <b class="num">${r.max_error.toFixed(4)}</b>（五分制，阈值 0.05）<br>
+        孤岛跨尺对：${r.undetermined_pairs.map(p=>`${p.a}/${p.b}=${p.status}`).join("；")}
+      </div>`;
+  }catch(e){
+    document.getElementById("replayBox").textContent = "压测失败："+e.message;
+  }
+}
+
+document.getElementById("rulerSeg").onclick = e => {
+  if(e.target.dataset.ruler){
+    state.ruler = e.target.dataset.ruler;
+    document.querySelectorAll("#rulerSeg button").forEach(b=>
+      b.classList.toggle("on", b.dataset.ruler===state.ruler));
+    renderRanking(); renderCupDetail();
+  }
+};
+document.getElementById("stageSeg").onclick = async e => {
+  if(e.target.dataset.stage){
+    state.stage = e.target.dataset.stage;
+    document.querySelectorAll("#stageSeg button").forEach(b=>
+      b.classList.toggle("on", b.dataset.stage===state.stage));
+    await reloadFit();
+    renderRanking(); renderCupDetail(); renderBallots(); renderBitter();
+  }
+};
+document.getElementById("judgeSel").onchange = e => { state.judge = e.target.value; renderBallots(); };
+document.getElementById("roundSel").onchange = e => { state.round = e.target.value; renderBallots(); };
+document.getElementById("bitterCup").onchange = () => { renderBitter(); renderRanking(); };
+
+loadAll().catch(e => document.body.insertAdjacentHTML("afterbegin",
+  `<div class="warnbox">启动失败：${e.message}</div>`));
+</script>
+</body>
+</html>
